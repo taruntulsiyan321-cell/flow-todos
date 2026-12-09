@@ -1823,6 +1823,7 @@ export type Database = {
           log_date: string
           notes: string | null
           start_time: string
+          time_class: string
           updated_at: string
           user_id: string
           work_depth: string | null
@@ -1842,6 +1843,7 @@ export type Database = {
           log_date?: string
           notes?: string | null
           start_time?: string
+          time_class?: string
           updated_at?: string
           user_id: string
           work_depth?: string | null
@@ -1860,6 +1862,7 @@ export type Database = {
           log_date?: string
           notes?: string | null
           start_time?: string
+          time_class?: string
           updated_at?: string
           user_id?: string
           work_depth?: string | null

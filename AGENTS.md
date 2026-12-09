@@ -1,0 +1,1 @@
+- Store each time-use classification on its `time_logs` row and derive day-level utilization totals from saved entries so edits and deletions stay reflected.

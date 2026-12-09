@@ -14,9 +14,19 @@ import {
 } from "@/lib/dates";
 import { lifeFrom } from "@/lib/lifeos-db";
 import { deleteWithUndo } from "@/lib/undo";
+import { TIME_CLASSES, summarizeTimeUse, timeLogDurationMinutes, type TimeClass } from "@/lib/time-use";
 
 export const Route = createFileRoute("/_app/timelog")({
-  head: () => ({ meta: [{ title: "Time Log — Forge" }] }),
+  head: () => ({
+    meta: [
+      { title: "Time Log & Time Use — Forge" },
+      { name: "description", content: "Track study, productive, wasted, and personal time in Forge." },
+      { property: "og:title", content: "Time Log & Time Use — Forge" },
+      { property: "og:description", content: "Track study, productive, wasted, and personal time in Forge." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: TimeLogPage,
 });
 
@@ -29,18 +39,33 @@ type Entry = {
   end_time: string | null;
   duration_minutes: number | null;
   notes: string | null;
+  time_class: TimeClass;
 };
 
 const CATEGORIES = [
-  { label: "Work", color: "var(--primary)", depth: "shallow" as const },
-  { label: "Deep Work", color: "var(--accent)", depth: "deep" as const },
-  { label: "Study", color: "var(--accent)", depth: "deep" as const },
-  { label: "Exercise", color: "var(--warning)", depth: "shallow" as const },
-  { label: "Meeting", color: "var(--muted-foreground)", depth: "meeting" as const },
-  { label: "Personal", color: "var(--success)", depth: "shallow" as const },
-  { label: "Break", color: "var(--muted-foreground)", depth: "break" as const },
-  { label: "Other", color: "var(--muted-foreground)", depth: "shallow" as const },
+  { label: "Work", color: "var(--primary)", depth: "shallow" as const, timeClass: "productive" as const },
+  { label: "Deep Work", color: "var(--accent)", depth: "deep" as const, timeClass: "productive" as const },
+  { label: "Study", color: "var(--accent)", depth: "deep" as const, timeClass: "study" as const },
+  { label: "Exercise", color: "var(--warning)", depth: "shallow" as const, timeClass: "personal" as const },
+  { label: "Meeting", color: "var(--muted-foreground)", depth: "meeting" as const, timeClass: "productive" as const },
+  { label: "Personal", color: "var(--success)", depth: "shallow" as const, timeClass: "personal" as const },
+  { label: "Break", color: "var(--muted-foreground)", depth: "break" as const, timeClass: "personal" as const },
+  { label: "Other", color: "var(--muted-foreground)", depth: "shallow" as const, timeClass: "productive" as const },
+  { label: "Wasted time", color: "var(--destructive)", depth: "shallow" as const, timeClass: "wasted" as const },
 ];
+
+const TIME_CLASS_COLORS: Record<TimeClass, string> = {
+  productive: "var(--success)",
+  study: "var(--accent)",
+  wasted: "var(--destructive)",
+  personal: "var(--muted-foreground)",
+};
+
+const categoryTimeClass = (category: string): TimeClass =>
+  CATEGORIES.find((item) => item.label === category)?.timeClass ?? "productive";
+
+const timeClassLabel = (timeClass: TimeClass) =>
+  TIME_CLASSES.find((item) => item.key === timeClass)?.label ?? "Productive";
 
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -69,7 +94,9 @@ function TimeLogPage() {
   const [manualTime, setManualTime] = useState(toHHMM(new Date()));
   const [manualEnd, setManualEnd] = useState("");
   const [manualCat, setManualCat] = useState("Work");
+  const [manualClass, setManualClass] = useState<TimeClass>("productive");
   const [manualActivity, setManualActivity] = useState("");
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
   const weekDays = useMemo(() => {
     // Center strip on selected date (±3 days)
@@ -88,7 +115,7 @@ function TimeLogPage() {
     setLoading(true);
     const { data } = await supabase
       .from("time_logs")
-      .select("id,activity,category,log_date,start_time,end_time,duration_minutes,notes")
+      .select("id,activity,category,log_date,start_time,end_time,duration_minutes,notes,time_class")
       .eq("log_date", d)
       .order("start_time", { ascending: true });
     setEntries((data ?? []) as Entry[]);
@@ -127,9 +154,16 @@ function TimeLogPage() {
 
   const ongoing = useMemo(() => entries.find((e) => !e.end_time), [entries]);
 
+  useEffect(() => {
+    if (!ongoing) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [ongoing?.id]);
+
   const insertEntry = async (payload: {
     activity: string;
     category: string;
+    time_class: TimeClass;
     log_date: string;
     start_time: string;
     end_time: string | null;
@@ -163,6 +197,7 @@ function TimeLogPage() {
       end_time: payload.end_time,
       duration_minutes: payload.duration_minutes,
       notes: payload.notes ?? null,
+      time_class: payload.time_class,
     });
     return { error: e2 };
   };
@@ -174,6 +209,7 @@ function TimeLogPage() {
     const { error } = await insertEntry({
       activity: category,
       category,
+      time_class: categoryTimeClass(category),
       log_date: logDate,
       start_time: iso,
       end_time: iso,
@@ -194,6 +230,7 @@ function TimeLogPage() {
     const { error } = await insertEntry({
       activity: category,
       category,
+      time_class: categoryTimeClass(category),
       log_date: logDate,
       start_time: iso,
       end_time: null,
@@ -248,6 +285,7 @@ function TimeLogPage() {
       const { error } = await insertEntry({
         activity: label,
         category: manualCat,
+        time_class: manualClass,
         log_date: date,
         start_time: start.toISOString(),
         end_time: start.toISOString(),
@@ -271,6 +309,7 @@ function TimeLogPage() {
     const { error } = await insertEntry({
       activity: label,
       category: manualCat,
+      time_class: manualClass,
       log_date: date,
       start_time: start.toISOString(),
       end_time: end.toISOString(),
@@ -286,18 +325,16 @@ function TimeLogPage() {
     void loadRecent();
   };
 
-  const totalMin = useMemo(
-    () => entries.reduce((s, e) => s + (e.duration_minutes ?? 0), 0),
-    [entries],
-  );
+  const timeUse = useMemo(() => summarizeTimeUse(entries, clockNow), [entries, clockNow]);
+  const totalMin = timeUse.totalMinutes;
   const byCategory = useMemo(() => {
     const m = new Map<string, number>();
     for (const e of entries) {
       const key = e.category || "Other";
-      m.set(key, (m.get(key) ?? 0) + (e.duration_minutes ?? 0));
+      m.set(key, (m.get(key) ?? 0) + timeLogDurationMinutes(e, clockNow));
     }
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
-  }, [entries]);
+  }, [entries, clockNow]);
 
   return (
     <div className="space-y-5 animate-page-in">
@@ -381,6 +418,7 @@ function TimeLogPage() {
               key={c.label}
               onClick={() => insertPoint(c.label, new Date())}
               disabled={saving === c.label}
+              aria-label={`Log ${c.label} as ${timeClassLabel(c.timeClass)} now`}
               className={cn(
                 "group relative overflow-hidden rounded-2xl border border-border px-3 py-3 text-left transition-all",
                 "hover:scale-[1.03] active:scale-95 disabled:opacity-60",
@@ -392,7 +430,7 @@ function TimeLogPage() {
                 style={{ background: c.color, boxShadow: `0 0 8px ${c.color}` }}
               />
               <p className="text-sm font-semibold text-foreground">{c.label}</p>
-              <p className="text-[10px] text-muted-foreground">now · {toHHMM(new Date())}</p>
+              <p className="text-[10px] text-muted-foreground">{timeClassLabel(c.timeClass)} · {toHHMM(new Date())}</p>
             </button>
           ))}
         </div>
@@ -420,7 +458,7 @@ function TimeLogPage() {
             <>
               <p className="text-xs text-muted-foreground">Or start a live timer</p>
               <div className="flex gap-1.5 overflow-x-auto">
-                {CATEGORIES.slice(0, 4).map((c) => (
+                {CATEGORIES.filter((c) => ["Work", "Study", "Wasted time", "Break"].includes(c.label)).map((c) => (
                   <button
                     key={c.label}
                     onClick={() => startTimer(c.label)}
@@ -440,7 +478,7 @@ function TimeLogPage() {
         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Add with details
         </p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <label className="col-span-1 flex flex-col gap-1">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Start</span>
             <Input type="time" value={manualTime} onChange={(e) => setManualTime(e.target.value)} className="h-10" />
@@ -450,15 +488,32 @@ function TimeLogPage() {
             <Input type="time" value={manualEnd} onChange={(e) => setManualEnd(e.target.value)} className="h-10" />
           </label>
           <label className="col-span-2 flex flex-col gap-1 sm:col-span-1">
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Type</span>
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Activity type</span>
             <select
               value={manualCat}
-              onChange={(e) => setManualCat(e.target.value)}
+              onChange={(e) => {
+                setManualCat(e.target.value);
+                setManualClass(categoryTimeClass(e.target.value));
+              }}
               className="h-10 rounded-md border border-border bg-transparent px-2 text-sm text-foreground"
             >
               {CATEGORIES.map((c) => (
                 <option key={c.label} value={c.label} className="bg-background">
                   {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="col-span-2 flex flex-col gap-1 sm:col-span-1">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Time class</span>
+            <select
+              value={manualClass}
+              onChange={(e) => setManualClass(e.target.value as TimeClass)}
+              className="h-10 rounded-md border border-border bg-transparent px-2 text-sm text-foreground"
+            >
+              {TIME_CLASSES.map((item) => (
+                <option key={item.key} value={item.key} className="bg-background">
+                  {item.label}
                 </option>
               ))}
             </select>
@@ -496,6 +551,40 @@ function TimeLogPage() {
           <p className="text-xl font-bold text-foreground">{fmtDur(totalMin)}</p>
         </div>
       </div>
+
+      <section className="space-y-3" aria-label="Daily time allocation">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Time allocation</p>
+            <p className="text-sm text-muted-foreground">{entries.length} saved entries</p>
+          </div>
+          <p className="text-lg font-bold text-foreground">{fmtDur(timeUse.totalMinutes)}</p>
+        </div>
+        <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          {TIME_CLASSES.map((item) => {
+            const share = timeUse.byClass[item.key].share;
+            return share > 0 ? (
+              <div
+                key={item.key}
+                className="h-full transition-all duration-500"
+                style={{ width: `${share}%`, background: TIME_CLASS_COLORS[item.key] }}
+              />
+            ) : null;
+          })}
+        </div>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+          {TIME_CLASSES.map((item) => {
+            const totals = timeUse.byClass[item.key];
+            return (
+              <div key={item.key} className="min-w-0 border-l-2 border-border pl-2.5" style={{ borderColor: TIME_CLASS_COLORS[item.key] }}>
+                <p className="truncate text-xs font-medium" style={{ color: TIME_CLASS_COLORS[item.key] }}>{item.label}</p>
+                <p className="mt-0.5 text-sm font-semibold text-foreground">{fmtDur(totals.minutes)}</p>
+                <p className="text-[10px] text-muted-foreground">{totals.share}% of logged time</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {byCategory.length > 0 && totalMin > 0 && (
         <div className="rounded-2xl border border-border p-4" style={{ background: "var(--gradient-card)" }}>
@@ -560,6 +649,12 @@ function TimeLogPage() {
                             {e.category}
                           </span>
                         )}
+                        <span
+                          className="rounded-full border border-border px-2 py-0.5 text-[10px]"
+                          style={{ color: TIME_CLASS_COLORS[e.time_class] }}
+                        >
+                          {timeClassLabel(e.time_class)}
+                        </span>
                         {live && (
                           <span className="animate-pulse rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
                             live
